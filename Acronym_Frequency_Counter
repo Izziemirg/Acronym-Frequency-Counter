@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""
+Interactive Acronym Frequency Counter
+
+This script takes a list of acronyms and counts their frequency in a document.
+Supports .docx, .pdf, and .txt files for both acronym list and source document.
+
+Usage:
+    python acronym_frequency_counter.py
+
+The script will prompt you for:
+1. Acronym list file (.txt)
+2. Source document (.docx, .pdf, or .txt)
+3. Output file name (optional)
+
+Requirements:
+    pip install python-docx PyPDF2
+"""
+
+import re
+import sys
+from pathlib import Path
+from collections import Counter
+
+def read_text_file(file_path):
+    """Read text from a .txt file."""
+    try:
+        with open(file_path, 'r', encoding='utf-8') as file:
+            return file.read()
+    except UnicodeDecodeError:
+        # Try with different encoding
+        try:
+            with open(file_path, 'r', encoding='latin-1') as file:
+                return file.read()
+        except Exception as e:
+            print(f"Error reading text file {file_path}: {e}")
+            sys.exit(1)
+    except Exception as e:
+        print(f"Error reading text file {file_path}: {e}")
+        sys.exit(1)
+
+def extract_from_docx(file_path):
+    """Extract text from a Word document."""
+    try:
+        from docx import Document
+        doc = Document(file_path)
+        text = ""
+        for paragraph in doc.paragraphs:
+            text += paragraph.text + "\n"
+
+        # Also extract from tables
+        for table in doc.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    text += cell.text + "\n"
+
+        return text
+    except ImportError:
+        print("Error: python-docx not installed. Run: pip install python-docx")
+        sys.exit(1)
+    except Exception as e:
+        print(f"Error reading Word document: {e}")
+        sys.exit(1)
+
+def extract_from_pdf(file_path):
+    """Extract text from a PDF document."""
+    try:
+        import PyPDF2
+        text = ""
+        with open(file_path, 'rb') as file:
+            pdf_reader = PyPDF2.PdfReader(file)
+            for page in pdf_reader.pages:
+                text += page.extract_text() + "\n"
+        return text
+    except ImportError:
+        print("Error: PyPDF2 not installed. Run: pip install PyPDF2")
+        sys.exit(1)
+    except Exception as e:
+        print(f"Error reading PDF document: {e}")
+        sys.exit(1)
+
+def read_document(file_path):
+    """Read text from various document formats."""
+    file_extension = Path(file_path).suffix.lower()
+
+    if file_extension == '.docx':
+        return extract_from_docx(file_path)
+    elif file_extension == '.pdf':
+        return extract_from_pdf(file_path)
+    elif file_extension in ['.txt', '.text']:
+        return read_text_file(file_path)
+    else:
+        print(f"Error: Unsupported file type '{file_extension}'. Supported types: .docx, .pdf, .txt")
+        sys.exit(1)
+
+def parse_acronym_list(acronym_text):
+    """Parse the acronym list from text, handling various formats."""
+    acronyms = []
+
+    # Split by lines and clean up
+    lines = acronym_text.strip().split('\n')
+
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+
+        # Handle different formats:
+        # 1. "123. ACRONYM"
+        # 2. "ACRONYM"
+        # 3. "ACRONYM - definition"
+        # 4. "ACRONYM: definition"
+
+        # Remove numbering if present (e.g., "123. ")
+        line = re.sub(r'^\d+\.\s*', '', line)
+
+        # Extract just the acronym part (before any separator)
+        # Split on common separators: -, :, tab, multiple spaces
+        acronym = re.split(r'[\-:\t]|\s{2,}', line)[0].strip()
+
+        # Remove any trailing punctuation
+        acronym = re.sub(r'[^\w]$', '', acronym)
+
+        if acronym and len(acronym) >= 2:  # Only include meaningful acronyms
+            acronyms.append(acronym)
+
+    return acronyms
+
+def count_acronym_frequencies(acronyms, document_text):
+    """Count the frequency of each acronym in the document text."""
+    frequency_count = {}
+
+    # Convert document to uppercase for case-insensitive matching
+    document_upper = document_text.upper()
+
+    for acronym in acronyms:
+        acronym_upper = acronym.upper()
+
+        # Use word boundary regex to match whole words only
+        pattern = r'\b' + re.escape(acronym_upper) + r'\b'
+
+        matches = re.findall(pattern, document_upper)
+        count = len(matches)
+
+        frequency_count[acronym] = count
+
+    return frequency_count
+
+def save_frequency_results(frequency_count, output_file):
+    """Save frequency results to a text file."""
+
+    # Sort by frequency (descending), then alphabetically
+    sorted_items = sorted(frequency_count.items(), key=lambda x: (-x[1], x[0]))
+
+    total_acronyms = len(frequency_count)
+    total_occurrences = sum(frequency_count.values())
+    acronyms_found = sum(1 for count in frequency_count.values() if count > 0)
+    acronyms_not_found = total_acronyms - acronyms_found
+
+    with open(output_file, 'w', encoding='utf-8') as f:
+        f.write("ACRONYM FREQUENCY COUNT RESULTS\n")
+        f.write("=" * 50 + "\n\n")
+
+        f.write("SUMMARY:\n")
+        f.write("-" * 20 + "\n")
+        f.write(f"Total acronyms analyzed: {total_acronyms}\n")
+        f.write(f"Acronyms found in document: {acronyms_found}\n")
+        f.write(f"Acronyms not found: {acronyms_not_found}\n")
+        f.write(f"Total occurrences: {total_occurrences}\n\n")
+
+        f.write("FREQUENCY RESULTS (Sorted by frequency, then alphabetically):\n")
+        f.write("-" * 60 + "\n")
+        f.write(f"{'Acronym':<20} {'Frequency':<10} {'Status'}\n")
+        f.write("-" * 60 + "\n")
+
+        for acronym, count in sorted_items:
+            status = "Found" if count > 0 else "Not found"
+            f.write(f"{acronym:<20} {count:<10} {status}\n")
+
+        f.write("\n" + "=" * 50 + "\n")
+        f.write("ACRONYMS FOUND (frequency > 0):\n")
+        f.write("-" * 30 + "\n")
+
+        found_items = [(acronym, count) for acronym, count in sorted_items if count > 0]
+        for acronym, count in found_items:
+            f.write(f"{acronym}: {count}\n")
+
+        if acronyms_not_found > 0:
+            f.write("\n" + "=" * 50 + "\n")
+            f.write("ACRONYMS NOT FOUND IN DOCUMENT:\n")
+            f.write("-" * 35 + "\n")
+
+            not_found_items = [acronym for acronym, count in sorted_items if count == 0]
+            for acronym in not_found_items:
+                f.write(f"{acronym}\n")
+
+def get_file_input(prompt, file_types):
+    """Get file path from user with validation."""
+    while True:
+        file_path = input(prompt).strip().strip('"')
+
+        if not file_path:
+            print("Please enter a file path.")
+            continue
+
+        path = Path(file_path)
+
+        if not path.exists():
+            print(f"Error: File '{file_path}' not found. Please check the path and try again.")
+            continue
+
+        if path.suffix.lower() not in file_types:
+            print(f"Error: Unsupported file type. Supported types: {', '.join(file_types)}")
+            continue
+
+        return file_path
+
+def main():
+    print("=" * 60)
+    print("ACRONYM FREQUENCY COUNTER")
+    print("=" * 60)
+    print("\nThis tool will count how often each acronym from your list")
+    print("appears in your source document.\n")
+
+    # Get acronym list file
+    print("Step 1: Acronym List File")
+    print("-" * 25)
+    acronym_file = get_file_input(
+        "Enter the path to your acronym list file (.txt): ",
+        ['.txt', '.text']
+    )
+
+    # Get source document file
+    print("\nStep 2: Source Document")
+    print("-" * 22)
+    source_document = get_file_input(
+        "Enter the path to your source document (.docx, .pdf, or .txt): ",
+        ['.docx', '.pdf', '.txt', '.text']
+    )
+
+    # Get output file name
+    print("\nStep 3: Output File (Optional)")
+    print("-" * 30)
+    output_file = input("Enter output file name (press Enter for 'frequency_results.txt'): ").strip()
+
+    if not output_file:
+        output_file = "frequency_results.txt"
+
+    # Validate paths
+    acronym_path = Path(acronym_file)
+    source_path = Path(source_document)
+
+    print(f"\nProcessing...")
+    print(f"Acronym list: {acronym_file}")
+    print(f"Source document: {source_document}")
+    print(f"Output file: {output_file}")
+    print()
+
+    print("Reading acronym list...")
+
+    # Read acronym list
+    acronym_text = read_text_file(acronym_path)
+    acronyms = parse_acronym_list(acronym_text)
+
+    print(f"Found {len(acronyms)} acronyms to analyze")
+    print("Reading source document...")
+
+    # Read source document
+    document_text = read_document(source_path)
+
+    print("Counting frequencies...")
+
+    # Count frequencies
+    frequency_count = count_acronym_frequencies(acronyms, document_text)
+
+    # Save results
+    save_frequency_results(frequency_count, output_file)
+
+    # Print summary
+    total_acronyms = len(frequency_count)
+    total_occurrences = sum(frequency_count.values())
+    acronyms_found = sum(1 for count in frequency_count.values() if count > 0)
+
+    print(f"\n" + "=" * 50)
+    print("PROCESSING COMPLETE!")
+    print("=" * 50)
+    print(f"Total acronyms analyzed: {total_acronyms}")
+    print(f"Acronyms found in document: {acronyms_found}")
+    print(f"Total occurrences: {total_occurrences}")
+    print(f"Results saved to: {output_file}")
+
+    # Show top 10 most frequent
+    sorted_items = sorted(frequency_count.items(), key=lambda x: (-x[1], x[0]))
+    found_items = [(acronym, count) for acronym, count in sorted_items if count > 0]
+
+    if found_items:
+        print(f"\nTop 10 most frequent acronyms:")
+        print("-" * 35)
+        for acronym, count in found_items[:10]:
+            print(f"{acronym:<20} {count}")
+    else:
+        print("\nNo acronyms found in the document.")
+
+    print(f"\nComplete results saved to: {output_file}")
+    input("\nPress Enter to exit...")
+
+if __name__ == "__main__":
+    main()
